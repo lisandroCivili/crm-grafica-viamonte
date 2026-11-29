@@ -867,6 +867,22 @@
             />
           </div>
           <div class="form-group">
+            <label for="fc_razon_social">Razón social</label>
+            <input type="text" id="fc_razon_social" maxlength="160" />
+          </div>
+          <div class="form-group">
+            <label for="fc_domicilio">Domicilio</label>
+            <input type="text" id="fc_domicilio" maxlength="160" />
+          </div>
+          <div class="form-group">
+            <label for="fc_localidad">Localidad</label>
+            <input type="text" id="fc_localidad" maxlength="100" />
+          </div>
+          <div class="form-group">
+            <label for="fc_condicion_iva">Condición frente al IVA</label>
+            <input type="text" id="fc_condicion_iva" maxlength="60" />
+          </div>
+          <div class="form-group">
             <label>Aviso recompra (Días)</label>
             <input
               type="number"
@@ -905,6 +921,22 @@
           <div class="form-group">
             <label>Teléfono (WhatsApp) *</label>
             <input type="text" id="fec_telefono" required style="width: 250px; text-align: left" />
+          </div>
+          <div class="form-group">
+            <label for="fec_razon_social">Razón social</label>
+            <input type="text" id="fec_razon_social" maxlength="160" />
+          </div>
+          <div class="form-group">
+            <label for="fec_domicilio">Domicilio</label>
+            <input type="text" id="fec_domicilio" maxlength="160" />
+          </div>
+          <div class="form-group">
+            <label for="fec_localidad">Localidad</label>
+            <input type="text" id="fec_localidad" maxlength="100" />
+          </div>
+          <div class="form-group">
+            <label for="fec_condicion_iva">Condición frente al IVA</label>
+            <input type="text" id="fec_condicion_iva" maxlength="60" />
           </div>
           <div class="form-group">
             <label>Aviso recompra (Días)</label>
@@ -1257,6 +1289,28 @@
                     <!-- tarjetas de ítem -->
                 </div>
                 <button type="button" class="btn secondary" onclick="agregarItemPresupuesto()" style="width:100%; margin-bottom: 20px;">+ Agregar producto</button>
+
+                <fieldset class="campos-comprobante" id="condiciones-presupuesto">
+                    <legend>Condiciones comerciales</legend>
+                    <label>IVA del precio
+                        <input type="text" name="iva_precio" maxlength="60" placeholder="Ej: Incluido en el precio">
+                    </label>
+                    <label>Validez de la oferta (días)
+                        <input type="number" name="validez_dias" min="1" max="9999" step="1">
+                    </label>
+                    <label>Condición de pago
+                        <input type="text" name="condicion_pago" maxlength="80">
+                    </label>
+                    <label>Plazo de entrega
+                        <input type="text" name="plazo_entrega" maxlength="80">
+                    </label>
+                    <label>Lugar de entrega
+                        <input type="text" name="lugar_entrega" maxlength="120">
+                    </label>
+                    <label class="campo-comprobante-ancho">Observaciones
+                        <textarea name="observaciones" maxlength="600" rows="2"></textarea>
+                    </label>
+                </fieldset>
 
                 <!-- Resumen: total del presupuesto = suma de los ítems, y la
                      ganancia neta = suma de (precio - costo) de cada ítem. -->

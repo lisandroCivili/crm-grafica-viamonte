@@ -1,9 +1,16 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 
 # --- ESQUEMAS PARA CLIENTES ---
 
-class ClienteBase(BaseModel):
+class DatosComprobanteCliente(BaseModel):
+    razon_social: Optional[str] = Field(None, max_length=160)
+    domicilio: Optional[str] = Field(None, max_length=160)
+    localidad: Optional[str] = Field(None, max_length=100)
+    condicion_iva: Optional[str] = Field(None, max_length=60)
+
+
+class ClienteBase(DatosComprobanteCliente):
     nombre_completo: str
     nombre_empresa: Optional[str] = None
     dni_cuit: str
@@ -22,7 +29,7 @@ class ClienteResponse(ClienteBase):
     model_config = {"from_attributes": True}
 
 # Esquema para EDITAR un cliente existente (todos los campos opcionales)
-class ClienteUpdate(BaseModel):
+class ClienteUpdate(DatosComprobanteCliente):
     nombre_completo: Optional[str] = None
     nombre_empresa: Optional[str] = None
     dni_cuit: Optional[str] = None

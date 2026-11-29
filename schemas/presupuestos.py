@@ -1,4 +1,4 @@
-from pydantic import BaseModel, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 from typing import Optional
 from datetime import date
 from decimal import Decimal
@@ -48,7 +48,16 @@ class ItemPresupuestoResponse(ItemPresupuestoBase):
         return Q2(self.cantidad * self.precio_unitario)
 
 
-class PresupuestoBase(BaseModel):
+class CondicionesPresupuesto(BaseModel):
+    observaciones: Optional[str] = Field(None, max_length=600)
+    iva_precio: Optional[str] = Field(None, max_length=60)
+    validez_dias: Optional[int] = Field(None, ge=1, le=9999)
+    condicion_pago: Optional[str] = Field(None, max_length=80)
+    plazo_entrega: Optional[str] = Field(None, max_length=80)
+    lugar_entrega: Optional[str] = Field(None, max_length=120)
+
+
+class PresupuestoBase(CondicionesPresupuesto):
     # Opcional: permite guardar un borrador sin cliente asignado todavía.
     cliente_id: Optional[str] = None
     # Si viene, asocia el presupuesto (de UN solo ítem) a un trabajo ya creado
@@ -85,7 +94,7 @@ class PresupuestoResponse(PresupuestoBase):
 
 # Esquema para EDITAR un presupuesto existente (no se permite tocar
 # convertido_a_trabajo acá). Si viene 'items', reemplaza toda la lista.
-class PresupuestoUpdate(BaseModel):
+class PresupuestoUpdate(CondicionesPresupuesto):
     cliente_id: Optional[str] = None
     estado: Optional[str] = None
     items: Optional[list[ItemPresupuestoCreate]] = None

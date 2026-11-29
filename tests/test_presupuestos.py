@@ -389,3 +389,25 @@ class TestPDFCliente:
     def test_presupuesto_inexistente_da_404(self, client, db):
         r = client.get("/api/presupuestos/no-existe/pdf-cliente")
         assert r.status_code == 404
+
+    def test_guarda_y_actualiza_las_condiciones_comerciales(self, client, db):
+        cliente = crear_cliente(db)
+        condiciones = {
+            "observaciones": "Ref. <2026> & muestras",
+            "iva_precio": "Incluido en el precio",
+            "validez_dias": 30,
+            "condicion_pago": "Contado",
+            "plazo_entrega": "15 días",
+            "lugar_entrega": "Depósito",
+        }
+        r = client.post("/api/presupuestos/", json={**_body_presupuesto(cliente), **condiciones})
+        assert r.status_code == 200, r.text
+        creado = r.json()
+        assert {campo: creado[campo] for campo in condiciones} == condiciones
+
+        r = client.put(f"/api/presupuestos/{creado['id']}", json={"validez_dias": 45, "observaciones": None})
+        assert r.status_code == 200, r.text
+        assert r.json()["validez_dias"] == 45
+        assert r.json()["observaciones"] is None
+        assert r.json()["condicion_pago"] == "Contado"
+        assert client.get(f"/api/presupuestos/{creado['id']}/pdf-cliente").content.startswith(b"%PDF")

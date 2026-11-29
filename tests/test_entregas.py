@@ -175,6 +175,7 @@ class TestRegistrarEntrega:
         cliente = crear_cliente(db)
         t1 = crear_trabajo(db, cliente, cantidad=1000)
         t2 = crear_trabajo(db, cliente, cantidad=1000)
+        cliente_id = cliente.id
 
         original = router_entregas._generar_numero_remito
         barrera = threading.Barrier(2, timeout=5)
@@ -191,7 +192,9 @@ class TestRegistrarEntrega:
 
         respuestas = []
         def entregar(trabajo_id):
-            r = client.post("/api/entregas", json={"cliente_id": cliente.id, "items": [{"trabajo_id": trabajo_id, "cantidad": 100}]})
+            r = client.post("/api/entregas", json={
+                "cliente_id": cliente_id, "items": [{"trabajo_id": trabajo_id, "cantidad": 100}],
+            })
             respuestas.append(r.status_code)
 
         hilos = [threading.Thread(target=entregar, args=(t.id,)) for t in (t1, t2)]
@@ -210,6 +213,45 @@ class TestRegistrarEntrega:
 
 
 class TestReimprimirEntrega:
+
+    def test_conserva_datos_del_remito_despues_de_editar_cliente_y_trabajo(self, client, db):
+        cliente = crear_cliente(db, dni_cuit="30-67542808-1")
+        r = client.put(f"/api/clientes/{cliente.id}", json={
+            "razon_social": "Razón social original",
+            "domicilio": "Colombia 2950",
+            "localidad": "San Miguel de Tucumán",
+            "condicion_iva": "Exento",
+        })
+        assert r.status_code == 200, r.text
+        trabajo = crear_trabajo(db, cliente, descripcion_producto="Tarjetas <A&B>", cantidad=100)
+        r = client.post("/api/entregas", json={
+            "cliente_id": cliente.id,
+            "items": [{"trabajo_id": trabajo.id, "cantidad": 50}],
+            "condicion_venta": "Cuenta corriente",
+            "transporte": "Propio",
+            "cantidad_bultos": 3,
+            "referencia": "Expediente 100",
+        })
+        assert r.status_code == 200, r.text
+        entrega = db.query(models.Entrega).one()
+
+        cliente.razon_social = "Razón social nueva"
+        trabajo.descripcion_producto = "Descripción nueva"
+        db.commit()
+
+        assert entrega.destinatario == {
+            "nombre": "Razón social original", "domicilio": "Colombia 2950",
+            "localidad": "San Miguel de Tucumán", "condicion_iva": "Exento",
+            "cuit": "30-67542808-1",
+        }
+        assert entrega.items[0].descripcion_emitida == "Tarjetas <A&B>"
+        assert (entrega.condicion_venta, entrega.transporte, entrega.cantidad_bultos, entrega.referencia) == (
+            "Cuenta corriente", "Propio", 3, "Expediente 100",
+        )
+        reimpresion = client.get(f"/api/entregas/{entrega.id}/pdf")
+        assert reimpresion.status_code == 200, reimpresion.text
+        assert reimpresion.headers["content-disposition"] == r.headers["content-disposition"]
+
 
     def test_reimprimir_no_crea_fila_nueva(self, client, db):
         cliente = crear_cliente(db)

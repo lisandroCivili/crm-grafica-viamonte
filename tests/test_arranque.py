@@ -13,7 +13,10 @@ from sqlalchemy.orm import sessionmaker
 from datetime import datetime, timezone
 
 import models
-from arranque import _migrar_columna_archivado, _migrar_entregas_legado, _promover_por_entorno, _sembrar
+from arranque import (
+    _migrar_campos_comprobantes, _migrar_columna_archivado, _migrar_entregas_legado,
+    _promover_por_entorno, _sembrar,
+)
 from conftest import crear_cliente, crear_trabajo, crear_usuario
 from seguridad import verificar_password
 
@@ -210,6 +213,27 @@ def test_si_la_columna_ya_existe_no_hace_nada(db):
     """Contra la base normal de tests, que ya nace con 'archivado' (modelo
     actual): no tiene que fallar ni re-archivar nada."""
     _migrar_columna_archivado(db)  # no debe lanzar
+
+
+def test_agrega_campos_de_comprobantes_sin_cambiar_registros_anteriores(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'comprobantes.db'}")
+    tablas = {
+        "clientes": "domicilio",
+        "presupuestos": "validez_dias",
+        "entregas": "destinatario",
+        "items_entrega": "descripcion_emitida",
+    }
+    with sessionmaker(bind=engine)() as db:
+        for tabla in tablas:
+            db.execute(text(f"CREATE TABLE {tabla} (id TEXT PRIMARY KEY)"))
+            db.execute(text(f"INSERT INTO {tabla} (id) VALUES ('legado')"))
+        db.commit()
+
+        _migrar_campos_comprobantes(db)
+        _migrar_campos_comprobantes(db)
+
+        for tabla, columna in tablas.items():
+            assert db.execute(text(f"SELECT id, {columna} FROM {tabla}")).one() == ("legado", None)
 
 
 # --- Backfill de entregas legadas -------------------------------------------

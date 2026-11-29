@@ -52,6 +52,10 @@ class Cliente(Base):
     id = Column(String, primary_key=True, index=True, default=lambda: str(uuid.uuid4()))
     nombre_completo = Column(String, nullable=False)
     nombre_empresa = Column(String, nullable=True)
+    razon_social = Column(String, nullable=True)
+    domicilio = Column(String, nullable=True)
+    localidad = Column(String, nullable=True)
+    condicion_iva = Column(String, nullable=True)
     dni_cuit = Column(String, index=True, nullable=False)
     telefono = Column(String, nullable=False)
     frecuencia_recompra_dias = Column(Integer, nullable=True)
@@ -164,6 +168,11 @@ class Entrega(Base):
     cliente_id = Column(String, ForeignKey("clientes.id"), nullable=False, index=True)
     numero_remito = Column(String, unique=True, index=True, nullable=False)
     fecha = Column(DateTime, nullable=False)
+    condicion_venta = Column(String, nullable=True)
+    transporte = Column(String, nullable=True)
+    cantidad_bultos = Column(Integer, nullable=True)
+    referencia = Column(Text, nullable=True)
+    destinatario = Column(JSON, nullable=True)
 
     cliente = relationship("Cliente")
     items = relationship(
@@ -185,6 +194,7 @@ class ItemEntrega(Base):
     entrega_id = Column(String, ForeignKey("entregas.id"), nullable=False, index=True)
     trabajo_id = Column(String, ForeignKey("trabajos.id"), nullable=False, index=True)
     cantidad = Column(Integer, nullable=False)
+    descripcion_emitida = Column(Text, nullable=True)
 
     entrega = relationship("Entrega", back_populates="items")
     trabajo = relationship("Trabajo", back_populates="entregas")
@@ -263,6 +273,12 @@ class Presupuesto(Base):
     estado = Column(String, default="Borrador")
     convertido_a_trabajo = Column(Boolean, default=False)
     fecha_creacion = Column(Date, nullable=False)
+    observaciones = Column(Text, nullable=True)
+    iva_precio = Column(String, nullable=True)
+    validez_dias = Column(Integer, nullable=True)
+    condicion_pago = Column(String, nullable=True)
+    plazo_entrega = Column(String, nullable=True)
+    lugar_entrega = Column(String, nullable=True)
 
     cliente = relationship("Cliente")
     # cascade delete-orphan: borrar el presupuesto (sólo si no está convertido y

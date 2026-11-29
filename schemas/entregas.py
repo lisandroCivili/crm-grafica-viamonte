@@ -1,4 +1,5 @@
-from pydantic import BaseModel, field_validator, model_validator
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import datetime
 
 # --- ESQUEMAS PARA ENTREGAS (remitos que pueden combinar varios trabajos) ---
@@ -17,6 +18,10 @@ class ItemEntregaCreate(BaseModel):
 class EntregaCreate(BaseModel):
     cliente_id: str
     items: list[ItemEntregaCreate]
+    condicion_venta: Optional[Literal["Contado", "Cuenta corriente", "Tarjeta"]] = None
+    transporte: Optional[str] = Field(None, max_length=140)
+    cantidad_bultos: Optional[int] = Field(None, ge=1, le=999999999)
+    referencia: Optional[str] = Field(None, max_length=600)
 
     @model_validator(mode="after")
     def _al_menos_un_item_sin_repetidos(self):

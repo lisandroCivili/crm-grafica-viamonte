@@ -683,10 +683,10 @@ async function abrirModalEntregas(id) {
     const formHtml = pendiente > 0
         ? `<hr style="margin:10px 0;">
            <label style="font-size:13px; display:block; margin-bottom:4px;">Saldo pendiente: ${pendiente} de ${t.cantidad}</label>
-           <input id="swal-cant-entrega" type="number" min="1" step="1" class="swal2-input" value="${pendiente}" placeholder="Cantidad a entregar">`
+           <input id="swal-cant-entrega" type="number" min="1" step="1" class="swal2-input" value="${pendiente}" aria-label="Cantidad a entregar">${camposRemito()}`
         : `<hr style="margin:10px 0;"><p style="font-size:13px; color:var(--green);">✔ Entrega completa (${t.cantidad_entregada}/${t.cantidad}).</p>`;
 
-    const { value: cantidad } = await Swal.fire({
+    const { value: entrega } = await Swal.fire({
         title: 'Entregas / Remitos',
         html: `<div style="text-align:left; max-height:260px; overflow-y:auto;">${filasHtml}</div>${formHtml}`,
         focusConfirm: false,
@@ -695,17 +695,18 @@ async function abrirModalEntregas(id) {
         confirmButtonText: 'Registrar entrega',
         cancelButtonText: pendiente > 0 ? 'Cancelar' : 'Cerrar',
         preConfirm: () => {
-            const valor = parseInt(document.getElementById('swal-cant-entrega').value);
-            if (!valor || valor <= 0) {
+            const cantidad = document.getElementById('swal-cant-entrega').valueAsNumber;
+            if (!Number.isSafeInteger(cantidad) || cantidad <= 0) {
                 Swal.showValidationMessage('Ingresá una cantidad mayor a cero.');
                 return false;
             }
-            return valor;
+            const datos = recolectarDatosRemito();
+            return datos && { ...datos, cliente_id: t.cliente_id, items: [{ trabajo_id: id, cantidad }] };
         }
     });
 
-    if (cantidad) {
-        await registrarEntrega(t.cliente_id, id, cantidad);
+    if (entrega) {
+        await emitirRemito(entrega);
     }
 }
 
@@ -813,44 +814,82 @@ async function _borrarArchivoTrabajo(trabajoId, archivoId) {
     }
 }
 
-// Registra una entrega de un solo trabajo (el caso simple del botón de la
-// tarjeta) y descarga su remito. Por debajo pega al mismo endpoint que la
-// entrega combinada de varios trabajos (ver clientes.js/confirmarNuevaEntrega),
-// con una lista de un solo ítem. Si supera el saldo pendiente, ofrece forzar
-// igual que descargarOrden con el stock.
-async function registrarEntrega(clienteId, trabajoId, cantidad, forzar = false) {
+function camposRemito() {
+    return `
+        <fieldset class="campos-comprobante">
+            <legend>Datos del remito</legend>
+            <label>Condición de venta
+                <select id="remito-condicion-venta">
+                    <option value="">Sin especificar</option>
+                    <option>Contado</option>
+                    <option>Cuenta corriente</option>
+                    <option>Tarjeta</option>
+                </select>
+            </label>
+            <label>Transporte
+                <input id="remito-transporte" type="text" maxlength="140">
+            </label>
+            <label>Cantidad de bultos
+                <input id="remito-bultos" type="number" min="1" max="999999999" step="1">
+            </label>
+            <label class="campo-comprobante-ancho">Referencia de la entrega
+                <textarea id="remito-referencia" maxlength="600" rows="2" placeholder="Ej: concurso, expediente o resolución"></textarea>
+            </label>
+        </fieldset>`;
+}
+
+function recolectarDatosRemito() {
+    const bultos = document.getElementById('remito-bultos');
+    if (!bultos.checkValidity()) {
+        Swal.showValidationMessage('Ingresá una cantidad de bultos válida.');
+        return false;
+    }
+    return {
+        condicion_venta: document.getElementById('remito-condicion-venta').value || null,
+        transporte: document.getElementById('remito-transporte').value.trim() || null,
+        cantidad_bultos: bultos.value ? bultos.valueAsNumber : null,
+        referencia: document.getElementById('remito-referencia').value.trim() || null,
+    };
+}
+
+async function emitirRemito(entrega, forzar = false) {
     try {
         const url = `${API_URL}/entregas${forzar ? '?forzar=true' : ''}`;
         const resp = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ cliente_id: clienteId, items: [{ trabajo_id: trabajoId, cantidad }] })
+            body: JSON.stringify(entrega)
         });
 
         if (!resp.ok) {
             const err = await resp.json().catch(() => ({}));
-            if (resp.status === 400 && !forzar) {
+            if (resp.status === 400 && !forzar && err.detail?.startsWith?.('Supera el saldo pendiente')) {
                 const r = await Swal.fire({
                     title: 'Supera el saldo pendiente',
-                    text: detalleError(err, '') + ' ¿Registrar igual?',
+                    text: detalleError(err, ''),
                     icon: 'warning',
                     showCancelButton: true,
                     confirmButtonText: 'Registrar igual',
                     cancelButtonText: 'Cancelar'
                 });
-                if (r.isConfirmed) return registrarEntrega(clienteId, trabajoId, cantidad, true);
+                if (r.isConfirmed) return emitirRemito(entrega, true);
                 return false;
             }
             throw new Error(detalleError(err, "No se pudo registrar la entrega."));
         }
 
-        _descargarBlobPdf(await resp.blob(), `remito_${trabajoId.substring(0,6).toUpperCase()}.pdf`);
+        await descargarPdfRemito(resp, entrega.cliente_id);
         refrescarTablero();
         return true;
     } catch (error) {
         Swal.fire('No se pudo registrar la entrega', error.message, 'error');
         return false;
     }
+}
+
+async function descargarPdfRemito(resp, id) {
+    const nombre = resp.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1];
+    _descargarBlobPdf(await resp.blob(), nombre || `remito_${id.substring(0, 6).toUpperCase()}.pdf`);
 }
 
 // Reimprime un remito ya emitido: sin efectos, no crea nada ni cambia
@@ -863,7 +902,7 @@ async function reimprimirEntrega(entregaId) {
             const err = await resp.json().catch(() => ({}));
             throw new Error(detalleError(err, "No se pudo reimprimir el remito."));
         }
-        _descargarBlobPdf(await resp.blob(), `remito_${entregaId.substring(0,6).toUpperCase()}.pdf`);
+        await descargarPdfRemito(resp, entregaId);
     } catch (error) {
         Swal.fire('No se pudo reimprimir', error.message, 'error');
     }

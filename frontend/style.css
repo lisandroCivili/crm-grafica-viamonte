@@ -400,3 +400,36 @@ tr:hover td { background: var(--magenta-soft); }
   .dashboard-alertas { grid-template-columns: 1fr; gap: 16px; }
   .chart-box { height: 220px; }
 }
+.campos-comprobante {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px 12px;
+  margin: 12px 0 16px;
+  text-align: left;
+}
+
+.campos-comprobante legend {
+  padding: 0 4px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.campos-comprobante label {
+  font-size: 13px;
+}
+
+.campos-comprobante :is(input, select, textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 7px;
+  font: inherit;
+}
+
+.campos-comprobante .campo-comprobante-ancho {
+  grid-column: 1 / -1;
+}
