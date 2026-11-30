@@ -301,6 +301,7 @@ async function duplicarPresupuesto(id) {
 
         document.getElementById('mp_cliente_id').value = p.cliente_id || '';
         document.getElementById('mp_estado').value = "Borrador";
+        cargarCondicionesPresupuesto(p);
         await cargarItemsEnModal(p.items);
         calcularModal();
     } catch (e) { console.error(e); }
@@ -323,6 +324,7 @@ async function editarPresupuesto(id) {
 
         document.getElementById('mp_cliente_id').value = p.cliente_id || '';
         document.getElementById('mp_estado').value = p.estado;
+        cargarCondicionesPresupuesto(p);
         await cargarItemsEnModal(p.items);
         calcularModal();
     } catch (e) { console.error(e); }
@@ -396,6 +398,12 @@ function recolectarItemsDelModal() {
     return items;
 }
 
+function cargarCondicionesPresupuesto(presupuesto) {
+    for (const campo of document.querySelectorAll('#condiciones-presupuesto [name]')) {
+        campo.value = presupuesto[campo.name] ?? '';
+    }
+}
+
 async function guardarPresupuestoModerno(e) {
     e.preventDefault();
     const restore = disableButtonOnSubmit(e);
@@ -403,10 +411,16 @@ async function guardarPresupuestoModerno(e) {
     const items = recolectarItemsDelModal();
     if (items === null) { restore(); return; }  // Error de papel/pliegos ya avisado.
 
+    const condiciones = Object.fromEntries(
+        Array.from(document.querySelectorAll('#condiciones-presupuesto [name]'), campo => [
+            campo.name, campo.type === 'number' ? campo.valueAsNumber || null : campo.value.trim() || null
+        ])
+    );
     try {
         if (idPresupuestoEditando) {
             // Edición: cliente, estado y la lista completa de ítems (reemplaza).
             const payloadEdicion = {
+                ...condiciones,
                 cliente_id: document.getElementById('mp_cliente_id').value || null,
                 estado: document.getElementById('mp_estado').value,
                 items,
@@ -422,6 +436,7 @@ async function guardarPresupuestoModerno(e) {
             Swal.fire({ title: '¡Actualizado!', text: 'Presupuesto editado con éxito', icon: 'success', timer: 1500, showConfirmButton: false });
         } else {
             const payload = {
+                ...condiciones,
                 cliente_id: document.getElementById('mp_cliente_id').value || null,
                 trabajo_asociado_id: document.getElementById('mp_trabajo_id').value || null,
                 version_de: idPresupuestoVersionDe,

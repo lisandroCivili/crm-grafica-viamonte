@@ -1,255 +1,99 @@
-"""
-Armado del PDF del Presupuesto (el comprobante que ve el cliente).
-
-Hermano de pdf/orden.py: no toca la base de datos ni tiene efectos. Recibe el
-presupuesto y el cliente ya cargados y devuelve los bytes del PDF. La lógica de
-layout vive acá y no en el router para no meter cien líneas de diseño adentro de
-un endpoint. Los helpers compartidos (texto, ruta_asset, pesos) están en
-pdf/comun.py.
-
-A diferencia de la orden de producción (que dibuja filas a mano con el canvas),
-el presupuesto tiene una tabla real cuyas celdas envuelven texto en varias
-líneas, así que se arma con platypus (Table/Paragraph): calcular esos saltos a
-mano con el canvas sería frágil. El resto del comprobante (header, total, firma,
-pie) se dibuja encima con el canvas.
-
-Estructura, de arriba hacia abajo:
-- Banda oscura: logo a la izquierda, "PRESUPUESTO" grande a la derecha.
-- Datos de la gráfica a la izquierda / fecha de emisión a la derecha.
-- Bloque del cliente.
-- Tabla de ítems + caja TOTAL.
-- Firma escaneada + firmante, y el pie con el contacto.
-
-Fidelidad acordada con el usuario: limpio y profesional, no pixel-perfect. No se
-clona la cola triangular del header del diseño original.
-"""
+"""PDF comercial del presupuesto para el cliente."""
 from decimal import Decimal
-from io import BytesIO
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.units import mm
-from reportlab.pdfgen import canvas
-from reportlab.platypus import Paragraph, Table, TableStyle
-from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import Image, KeepTogether, Spacer
 
-from pdf.comun import pesos, ruta_asset, texto
+from money import Q2
+from pdf.comprobantes import (
+    ANCHO_UTIL, ESTILO_CENTRADO, ESTILO_CHICO, ESTILO_NUMERO, bloque_destinatario,
+    datos_destinatario, generar_comprobante, parrafo, recuadro, tabla_detalle,
+)
+from pdf.comun import pesos, ruta_asset
 
-ANCHO, ALTO = A4
-
-MARGEN = 18 * mm
-ALTO_HEADER = 42 * mm
-ALTO_LOGO = 34 * mm
-
-# Datos fijos del comprobante (los mismos que hoy pone el frontend a mano). Si
-# alguna vez cambian, se tocan en un solo lugar.
-EMPRESA = "Gráfica Viamonte"
-EMPRESA_SUB = "de Soria Daniel Enrique"
-CIUDAD = "S.M. de Tucumán"
-MAIL = "igv.srl@hotmail.com"
-WHATSAPP = "WhatsApp: +54 381 239-4798"
-FIRMANTE = "Grafica Viamonte"
-FIRMANTE_SUB = "de Soria Daniel Enrique"
-
-# Paleta del comprobante.
-NEGRO_HEADER = colors.HexColor("#111111")
-GRIS_CABECERA = colors.HexColor("#e6e6e6")
-GRIS_BORDE = colors.HexColor("#cccccc")
-GRIS_TEXTO = colors.HexColor("#555555")
+_UNIDADES = (
+    "cero", "un", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+    "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete",
+    "dieciocho", "diecinueve", "veinte", "veintiún", "veintidós", "veintitrés",
+    "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve",
+)
+_DECENAS = ("", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa")
+_CENTENAS = ("", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos",
+             "seiscientos", "setecientos", "ochocientos", "novecientos")
 
 
-def _fecha(presupuesto):
-    return presupuesto.fecha_creacion.strftime("%d/%m/%Y") if presupuesto.fecha_creacion else "-"
+def _entero_en_letras(numero):
+    if numero < 30:
+        return _UNIDADES[numero]
+    if numero < 100:
+        decenas, resto = divmod(numero, 10)
+        return _DECENAS[decenas] + (f" y {_UNIDADES[resto]}" if resto else "")
+    if numero == 100:
+        return "cien"
+    if numero < 1000:
+        centenas, resto = divmod(numero, 100)
+        return _CENTENAS[centenas] + (f" {_entero_en_letras(resto)}" if resto else "")
+    for magnitud, singular, plural in (
+        (10**24, "cuatrillón", "cuatrillones"), (10**18, "trillón", "trillones"),
+        (10**12, "billón", "billones"), (10**6, "millón", "millones"), (1000, "mil", "mil"),
+    ):
+        if numero >= magnitud:
+            cantidad, resto = divmod(numero, magnitud)
+            escala = singular if cantidad == 1 else plural
+            prefijo = escala if cantidad == 1 and magnitud == 1000 else f"{_entero_en_letras(cantidad)} {escala}"
+            return prefijo + (f" {_entero_en_letras(resto)}" if resto else "")
 
 
-# Y donde arranca a dibujarse el cuerpo del documento (tabla y siguientes), por
-# debajo del encabezado. Coordenada absoluta A4 (595x842).
-Y_INICIO_CUERPO = 700
-
-
-def _dibujar_header(c, presupuesto, cliente):
-    """Encabezado del comprobante, coordenadas absolutas A4 (595x842).
-
-    Franja negra con muesca diagonal: es más ALTA del lado del logo (izquierda) y
-    más BAJA del lado de 'PRESUPUESTO' (derecha), unidas por una diagonal en el
-    medio. El logo va en blanco sobre el negro; debajo de la parte derecha (que es
-    más baja) queda blanco, y ahí va la FECHA en negro. 'Cliente' va más abajo,
-    también en negro sobre blanco.
-    """
-    ruta_logo = ruta_asset("logo-presupuesto-cl.png")
-    nombre_cliente = cliente.nombre_completo if cliente else "Sin cliente"
-    fecha_str = _fecha(presupuesto)
-
-    # 1. Franja negra con la muesca diagonal (misma forma que el diseño original).
-    c.setFillColor(colors.black)
-    p = c.beginPath()
-    p.moveTo(0, 842)      # sup izq
-    p.lineTo(595, 842)    # sup der
-    p.lineTo(595, 776)    # baja por la derecha (parte corta, deja blanco abajo)
-    p.lineTo(265, 776)    # hacia la izquierda por el borde de la parte corta
-    p.lineTo(228, 748)    # diagonal bajando hacia la izquierda
-    p.lineTo(0, 748)      # borde izquierdo (parte alta, bajo el logo)
-    p.close()
-    c.drawPath(p, fill=1, stroke=0)
-
-    # 2. Logo blanco, grande, sobre el negro (izquierda).
-    if ruta_logo:
-        c.drawImage(ruta_logo, -100, 700, width=450, height=190,
-                    preserveAspectRatio=True, mask="auto")
-
-    # 3. PRESUPUESTO en blanco (arriba a la derecha, sobre el negro).
-    c.setFillColor(colors.white)
-    c.setFont("Helvetica-Bold", 26)
-    c.drawRightString(565, 800, "PRESUPUESTO")
-
-    # 4. Fecha en NEGRO sobre blanco, debajo de la parte derecha (corta) del negro.
-    c.setFillColor(colors.black)
-    c.setFont("Helvetica", 10)
-    c.drawRightString(565, 758, f"Fecha de emisión: {fecha_str} - S.M. de Tucumán.")
-
-    # 5. Línea divisoria y 'Cliente' en negro sobre blanco (izquierda).
-    c.setStrokeColor(GRIS_BORDE)
-    c.setLineWidth(0.7)
-    c.line(30, 742, 565, 742)
-    c.setFillColor(colors.black)
-    c.setFont("Helvetica", 11)
-    c.drawString(30, 726, f"Cliente: {nombre_cliente}")
-
-
-def _construir_tabla(presupuesto):
-    """Tabla de ítems (Producto / Cantidad / P. Unitario / P. Total).
-
-    Devuelve el Table de platypus ya estilado, listo para wrapOn/drawOn. La
-    descripción va como Paragraph para que envuelva en varias líneas.
-    """
-    estilo_desc = ParagraphStyle("desc", fontName="Helvetica", fontSize=10, leading=13)
-
-    encabezado = ["Producto", "Cantidad", "Precio\nUnitario", "Precio\nTotal"]
-    filas = [encabezado]
-    for item in presupuesto.items:
-        total_item = item.cantidad * item.precio_unitario
-        filas.append([
-            Paragraph(texto(item.descripcion), estilo_desc),
-            texto(item.cantidad),
-            pesos(item.precio_unitario),
-            pesos(total_item),
-        ])
-
-    ancho_util = ANCHO - 2 * MARGEN
-    col_desc = ancho_util - (28 * mm + 32 * mm + 32 * mm)
-    tabla = Table(filas, colWidths=[col_desc, 28 * mm, 32 * mm, 32 * mm])
-    tabla.setStyle(TableStyle([
-        # Cabecera gris claro con texto negro.
-        ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.black),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, 0), 10),
-        ("ALIGN", (1, 0), (-1, 0), "CENTER"),
-        ("ALIGN", (0, 0), (0, 0), "LEFT"),
-        # Cuerpo: cantidad centrada, precios a la derecha, total en negrita.
-        ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
-        ("FONTSIZE", (0, 1), (-1, -1), 10),
-        ("ALIGN", (1, 1), (1, -1), "CENTER"),
-        ("ALIGN", (2, 1), (3, -1), "RIGHT"),
-        ("FONTNAME", (3, 1), (3, -1), "Helvetica-Bold"),
-        # Filas todas en blanco (como el diseño de referencia).
-        # Rejilla y aire.
-        ("GRID", (0, 0), (-1, -1), 0.5, GRIS_BORDE),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING", (0, 0), (-1, -1), 9),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
-        ("LEFTPADDING", (0, 0), (-1, -1), 9),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-    ]))
-    return tabla
-
-
-def _dibujar_total(c, y, presupuesto):
-    """Caja TOTAL: rectángulo ancho con borde, debajo de la tabla.
-
-    Fondo blanco, borde negro y el texto right-aligned adentro, como en el diseño
-    de referencia (la caja ocupa buena parte del ancho, no sólo el texto).
-    """
-    total = sum((i.cantidad * i.precio_unitario for i in presupuesto.items), Decimal("0"))
-    texto = f"TOTAL:  $ {pesos(total)}"
-
-    pad = 8 * mm
-    alto_caja = 13 * mm
-    x0 = ANCHO * 0.34          # arranca cerca del centro
-    x1 = ANCHO - MARGEN        # termina en el margen derecho
-    y0 = y - alto_caja
-
-    c.setFillColor(colors.white)
-    c.setStrokeColor(colors.black)
-    c.setLineWidth(1.2)
-    c.rect(x0, y0, x1 - x0, alto_caja, fill=1, stroke=1)
-    c.setFillColor(colors.black)
-    c.setFont("Helvetica-Bold", 15)
-    c.drawRightString(x1 - pad, y0 + 4.3 * mm, texto)
-
-
-def _dibujar_firma_y_pie(c):
-    """Firma escaneada + firmante centrados (algo a la derecha del centro), y el
-    contacto centrado al pie de la página.
-
-    La firma se ancla a una banda fija en el tercio inferior para que siempre
-    caiga sobre el pie, independientemente de cuántos ítems tenga la tabla.
-    """
-    ancho_firma = 48 * mm
-    alto_firma = 26 * mm
-    # Eje de la firma: centrada un poco a la derecha del centro, como el diseño.
-    eje_firma = ANCHO * 0.6
-
-    firma = ruta_asset("firma-facu.png")
-    # Base de la imagen de la firma; el nombre va justo debajo.
-    y_base_firma = 40 * mm
-    if firma:
-        c.drawImage(
-            firma, eje_firma - ancho_firma / 2, y_base_firma, width=ancho_firma,
-            height=alto_firma, preserveAspectRatio=True, anchor="s", mask="auto",
-        )
-
-    # Línea corta bajo la firma + nombre del firmante, sobre el mismo eje.
-    c.setStrokeColor(GRIS_BORDE)
-    c.setLineWidth(0.7)
-    c.line(eje_firma - 30 * mm, y_base_firma - 1 * mm, eje_firma + 30 * mm, y_base_firma - 1 * mm)
-
-    c.setFillColor(colors.black)
-    c.setFont("Helvetica-Bold", 11)
-    c.drawCentredString(eje_firma, y_base_firma - 6 * mm, FIRMANTE)
-    c.setFillColor(GRIS_TEXTO)
-    c.setFont("Helvetica", 9)
-    c.drawCentredString(eje_firma, y_base_firma - 11 * mm, FIRMANTE_SUB)
-
-    # Pie: contacto centrado, al borde inferior.
-    c.setFillColor(GRIS_TEXTO)
-    c.setFont("Helvetica", 9)
-    c.drawCentredString(ANCHO / 2, 12 * mm, f"{MAIL}   |   {WHATSAPP}")
+def _total_en_letras(total):
+    entero, centavos = divmod(int(abs(Q2(total)) * 100), 100)
+    texto = _entero_en_letras(entero)
+    if total < 0:
+        texto = f"menos {texto}"
+    return f"{texto} con {centavos:02d}/100" if centavos else texto
 
 
 def construir_presupuesto_pdf(presupuesto, cliente) -> bytes:
-    """Devuelve los bytes del PDF del presupuesto para el cliente.
-
-    presupuesto trae sus items ya cargados (relación items); cliente puede ser
-    None (borrador sin cliente asignado), y en ese caso se imprime "Sin cliente".
-    """
-    buffer = BytesIO()
-    c = canvas.Canvas(buffer, pagesize=A4)
-    nro = presupuesto.numero_secuencia or "s/n"
-    c.setTitle(f"Presupuesto {nro}")
-
-    _dibujar_header(c, presupuesto, cliente)
-
-    # El cuerpo (tabla y siguientes) arranca debajo del encabezado.
-    y = Y_INICIO_CUERPO
-    tabla = _construir_tabla(presupuesto)
-    ancho_tabla, alto_tabla = tabla.wrapOn(c, ANCHO - 2 * MARGEN, ALTO)
-    tabla.drawOn(c, MARGEN, y - alto_tabla)
-    y = y - alto_tabla - 8 * mm
-
-    _dibujar_total(c, y, presupuesto)
-    _dibujar_firma_y_pie(c)
-
-    c.showPage()
-    c.save()
-    return buffer.getvalue()
+    totales = [Q2(item.cantidad * item.precio_unitario) for item in presupuesto.items]
+    total = Q2(sum(totales, Decimal("0")))
+    datos = datos_destinatario(cliente) if cliente else {"nombre": "Sin cliente"}
+    contenido = bloque_destinatario(datos)
+    filas = [
+        [parrafo(pesos(item.cantidad), ESTILO_NUMERO), parrafo(item.descripcion),
+         parrafo(f"$ {pesos(item.precio_unitario)}", ESTILO_NUMERO),
+         parrafo(f"$ {pesos(importe)}", ESTILO_NUMERO)]
+        for item, importe in zip(presupuesto.items, totales)
+    ]
+    contenido.extend([
+        Spacer(1, 6),
+        tabla_detalle(("Cant.", "Descripción", "P. unit.", "Importe"), filas,
+                      [57, ANCHO_UTIL - 227, 79, 91], altura_minima=306),
+    ])
+    validez = f"{presupuesto.validez_dias} días" if presupuesto.validez_dias is not None else None
+    firma = ruta_asset("firma-facu.png")
+    bloque_firma = [parrafo("Gráfica Viamonte", ESTILO_CENTRADO)]
+    if firma:
+        imagen = Image(firma, width=50, height=34)
+        imagen.hAlign = "CENTER"
+        bloque_firma.insert(0, imagen)
+    contenido.append(KeepTogether([
+        Spacer(1, 4),
+        recuadro([[parrafo(_total_en_letras(total).upper(), etiqueta="SON PESOS:"),
+                   parrafo(f"$ {pesos(total)}", ESTILO_NUMERO, etiqueta="TOTAL")]],
+                 [ANCHO_UTIL - 135, 135]),
+        Spacer(1, 8),
+        recuadro([[parrafo(presupuesto.observaciones, ESTILO_CHICO, "Observaciones:")]]),
+        Spacer(1, 4),
+        recuadro([
+            [parrafo(presupuesto.iva_precio, ESTILO_CHICO, "IVA del precio:"),
+             parrafo(validez, ESTILO_CHICO, "Validez de la oferta:"), bloque_firma],
+            [parrafo(presupuesto.condicion_pago, ESTILO_CHICO, "Cond. de pago:"),
+             parrafo(presupuesto.plazo_entrega, ESTILO_CHICO, "Plazo de entrega:"), ""],
+            [parrafo(presupuesto.lugar_entrega, ESTILO_CHICO, "Lugar de entrega:"), "", ""],
+        ], [ANCHO_UTIL * 0.41, ANCHO_UTIL * 0.39, ANCHO_UTIL * 0.20]),
+    ]))
+    numero = presupuesto.numero_secuencia or "s/n"
+    if presupuesto.numero_secuencia:
+        punto, separador, correlativo = numero.partition("-")
+        if separador and correlativo.isdecimal():
+            numero = f"{punto} - {correlativo.zfill(8)}"
+    fecha = presupuesto.fecha_creacion.strftime("%d/%m/%Y") if presupuesto.fecha_creacion else "—"
+    return generar_comprobante("PRESUPUESTO", numero, fecha, "Documento no válido como factura", contenido, clase="X")

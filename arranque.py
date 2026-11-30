@@ -118,9 +118,39 @@ def aplicar_migraciones_pendientes() -> None:
     db = SessionLocal()
     try:
         _migrar_columna_archivado(db)
+        _migrar_campos_comprobantes(db)
         _migrar_entregas_legado(db)
     finally:
         db.close()
+
+
+def _migrar_campos_comprobantes(db: Session) -> None:
+    """Agrega los campos opcionales a bases SQLite existentes."""
+    columnas_por_tabla = {
+        "clientes": {
+            "razon_social": "VARCHAR", "domicilio": "VARCHAR",
+            "localidad": "VARCHAR", "condicion_iva": "VARCHAR",
+        },
+        "presupuestos": {
+            "observaciones": "TEXT", "iva_precio": "VARCHAR",
+            "validez_dias": "INTEGER", "condicion_pago": "VARCHAR",
+            "plazo_entrega": "VARCHAR", "lugar_entrega": "VARCHAR",
+        },
+        "entregas": {
+            "condicion_venta": "VARCHAR", "transporte": "VARCHAR",
+            "cantidad_bultos": "INTEGER", "referencia": "TEXT", "destinatario": "JSON",
+        },
+        "items_entrega": {"descripcion_emitida": "TEXT"},
+    }
+    # SQLite requiere un bloqueo de escritura durante la inspección y los ALTER
+    # para que dos procesos de arranque no intenten crear la misma columna.
+    db.execute(text("BEGIN IMMEDIATE"))
+    for tabla, nuevas in columnas_por_tabla.items():
+        existentes = {fila[1] for fila in db.execute(text(f"PRAGMA table_info({tabla})"))}
+        for columna, tipo in nuevas.items():
+            if columna not in existentes:
+                db.execute(text(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}"))
+    db.commit()
 
 
 def _migrar_columna_archivado(db: Session) -> None:

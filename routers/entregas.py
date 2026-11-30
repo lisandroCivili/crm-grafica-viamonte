@@ -17,6 +17,7 @@ import models, schemas
 from auditoria import asentar
 from database import get_db
 from pdf import construir_entrega_pdf
+from pdf.comprobantes import datos_destinatario
 from routers._comun import obtener_o_404
 from trabajos_comun import resumen_trabajo, saldo_pendiente_entrega
 from seguridad import TODOS_LOS_ROLES, requiere_rol, seccion_disponible, usuario_actual
@@ -32,9 +33,7 @@ router = APIRouter(
 # le interesa rastrear es qué le pasó a cada trabajo.
 ENTIDAD_TRABAJO = "Trabajo"
 
-# Cuántas filas reales entran en la mitad de la hoja del talonario (ver
-# pdf/entrega.py) sin que el remito se corte. Un remito con más trabajos que
-# esto tiene que dividirse en dos.
+# Límite operativo para las entregas combinadas.
 MAX_ITEMS_POR_REMITO = 6
 
 
@@ -118,6 +117,11 @@ def registrar_entrega(
             cliente_id=entrega_in.cliente_id,
             numero_remito=numero_remito,
             fecha=datetime.now(timezone.utc),
+            condicion_venta=entrega_in.condicion_venta,
+            transporte=entrega_in.transporte,
+            cantidad_bultos=entrega_in.cantidad_bultos,
+            referencia=entrega_in.referencia,
+            destinatario=datos_destinatario(cliente),
         )
         db.add(entrega)
         try:
@@ -132,9 +136,13 @@ def registrar_entrega(
     ids_excedidos = {t.id for t, _ in excedidos}
     combinado = len(entrega_in.items) > 1
     for item in entrega_in.items:
-        db.add(models.ItemEntrega(entrega_id=entrega.id, trabajo_id=item.trabajo_id, cantidad=item.cantidad))
-
         trabajo = trabajos_por_id[item.trabajo_id]
+        db.add(models.ItemEntrega(
+            entrega_id=entrega.id,
+            trabajo_id=trabajo.id,
+            cantidad=item.cantidad,
+            descripcion_emitida=trabajo.descripcion_producto,
+        ))
         detalle = f"entrega de {item.cantidad} registrada, remito {numero_remito} emitido"
         if combinado:
             detalle += f" (remito combinado con {len(entrega_in.items) - 1} trabajo(s) más)"
@@ -142,10 +150,9 @@ def registrar_entrega(
             detalle += " (forzada: excede el saldo pendiente)"
         asentar(db, usuario, models.ACCION_EDICION, ENTIDAD_TRABAJO, trabajo.id, resumen_trabajo(trabajo), detalle)
 
-    db.commit()
-    db.refresh(entrega)
-
+    db.flush()
     pdf = construir_entrega_pdf(entrega, cliente)
+    db.commit()
     return Response(
         content=pdf,
         media_type="application/pdf",

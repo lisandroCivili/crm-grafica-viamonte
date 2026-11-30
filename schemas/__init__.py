@@ -20,6 +20,7 @@ from .trabajos import (
     AplicarSaldoFavorResponse,
 )
 from .presupuestos import (
+    CondicionesPresupuesto,
     ItemPresupuestoBase,
     ItemPresupuestoCreate,
     ItemPresupuestoResponse,

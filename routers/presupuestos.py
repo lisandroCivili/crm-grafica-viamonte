@@ -114,6 +114,7 @@ def crear_presupuesto(
         convertido_a_trabajo=presupuesto.convertido_a_trabajo,
         fecha_creacion=presupuesto.fecha_creacion,
         numero_secuencia=generar_numero_secuencia(db),
+        **presupuesto.model_dump(include=set(schemas.CondicionesPresupuesto.model_fields)),
     )
     nuevo_presupuesto.items = [
         _construir_item(db, item, orden=i)
@@ -307,8 +308,9 @@ def actualizar_presupuesto(
             obtener_o_404(db, models.Cliente, update_data["cliente_id"], "El cliente indicado no existe.")
         db_presupuesto.cliente_id = update_data["cliente_id"]
 
-    if "estado" in update_data:
-        db_presupuesto.estado = update_data["estado"]
+    for campo in ("estado", *schemas.CondicionesPresupuesto.model_fields):
+        if campo in update_data:
+            setattr(db_presupuesto, campo, update_data[campo])
 
     # Si viene 'items', reemplaza toda la lista: el cascade delete-orphan borra
     # los ítems viejos. Cada ítem se valida y se le recalcula el costo igual que

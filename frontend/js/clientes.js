@@ -201,9 +201,9 @@ async function abrirNuevaEntrega(clienteId) {
         `;
     }).join('');
 
-    const { value: items } = await Swal.fire({
+    const { value: entrega } = await Swal.fire({
         title: 'Nueva entrega',
-        html: `<div style="text-align:left; max-height:320px; overflow-y:auto;">${filasHtml}</div>`,
+        html: `<div style="text-align:left; max-height:320px; overflow-y:auto;">${filasHtml}</div>${camposRemito()}`,
         focusConfirm: false,
         showCancelButton: true,
         confirmButtonText: 'Emitir remito',
@@ -222,54 +222,19 @@ async function abrirNuevaEntrega(clienteId) {
             let error = null;
             document.querySelectorAll('.chk-entrega-trabajo:checked').forEach(chk => {
                 const trabajoId = chk.dataset.trabajoId;
-                const cantidad = parseInt(document.querySelector(`.inp-cant-entrega[data-trabajo-id="${trabajoId}"]`).value);
-                if (!cantidad || cantidad <= 0) error = 'Ingresá una cantidad válida para cada trabajo tildado.';
+                const cantidad = document.querySelector(`.inp-cant-entrega[data-trabajo-id="${trabajoId}"]`).valueAsNumber;
+                if (!Number.isSafeInteger(cantidad) || cantidad <= 0) error = 'Ingresá una cantidad válida para cada trabajo tildado.';
                 items.push({ trabajo_id: trabajoId, cantidad });
             });
             if (error) { Swal.showValidationMessage(error); return false; }
             if (items.length === 0) { Swal.showValidationMessage('Tildá al menos un trabajo.'); return false; }
-            return items;
+            const datos = recolectarDatosRemito();
+            return datos && { ...datos, cliente_id: clienteId, items };
         }
     });
 
-    if (items) {
-        await confirmarNuevaEntrega(clienteId, items);
-    }
-}
-
-// Registra el remito combinado armado en abrirNuevaEntrega. Mismo patrón de
-// reintento con forzar que registrarEntrega en trabajos.js (el caso simple de
-// un solo ítem): mismo endpoint, una lista más larga.
-async function confirmarNuevaEntrega(clienteId, items, forzar = false) {
-    try {
-        const url = `${API_URL}/entregas${forzar ? '?forzar=true' : ''}`;
-        const resp = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ cliente_id: clienteId, items })
-        });
-
-        if (!resp.ok) {
-            const err = await resp.json().catch(() => ({}));
-            if (resp.status === 400 && !forzar) {
-                const r = await Swal.fire({
-                    title: 'Supera el saldo pendiente',
-                    text: detalleError(err, '') + ' ¿Registrar igual?',
-                    icon: 'warning',
-                    showCancelButton: true,
-                    confirmButtonText: 'Registrar igual',
-                    cancelButtonText: 'Cancelar'
-                });
-                if (r.isConfirmed) return confirmarNuevaEntrega(clienteId, items, true);
-                return;
-            }
-            throw new Error(detalleError(err, "No se pudo registrar la entrega."));
-        }
-
-        _descargarBlobPdf(await resp.blob(), `remito_${clienteId.substring(0,6).toUpperCase()}.pdf`);
-        refrescarTablero();
-    } catch (error) {
-        Swal.fire('No se pudo registrar la entrega', error.message, 'error');
+    if (entrega) {
+        await emitirRemito(entrega);
     }
 }
 
@@ -332,10 +297,19 @@ document.getElementById('clientSearch')?.addEventListener('keyup', (e) => {
 });
 
 // Guardar cliente nuevo
+const camposClienteComprobante = ['razon_social', 'domicilio', 'localidad', 'condicion_iva'];
+
+function recolectarDatosComprobanteCliente(prefijo) {
+    return Object.fromEntries(camposClienteComprobante.map(campo => [
+        campo, document.getElementById(`${prefijo}_${campo}`).value.trim() || null
+    ]));
+}
+
 async function guardarCliente(e) {
     e.preventDefault();
     const restore = disableButtonOnSubmit(e);
     const data = {
+        ...recolectarDatosComprobanteCliente('fc'),
         nombre_completo: document.getElementById('fc_nombre').value,
         nombre_empresa: document.getElementById('fc_empresa').value || null,
         dni_cuit: document.getElementById('fc_cuit').value,
@@ -375,6 +349,9 @@ async function abrirModalEditarCliente(id) {
         document.getElementById('fec_empresa').value = cliente.nombre_empresa || '';
         document.getElementById('fec_cuit').value = cliente.dni_cuit;
         document.getElementById('fec_telefono').value = cliente.telefono;
+        for (const campo of camposClienteComprobante) {
+            document.getElementById(`fec_${campo}`).value = cliente[campo] ?? '';
+        }
         document.getElementById('fec_recompra').value = cliente.frecuencia_recompra_dias || '';
 
         toggleDrawer('drawer-editar-cliente');
@@ -386,6 +363,7 @@ async function guardarEdicionCliente(e) {
     const restore = disableButtonOnSubmit(e);
     const id = document.getElementById('fec_id').value;
     const data = {
+        ...recolectarDatosComprobanteCliente('fec'),
         nombre_completo: document.getElementById('fec_nombre').value,
         nombre_empresa: document.getElementById('fec_empresa').value || null,
         dni_cuit: document.getElementById('fec_cuit').value,
